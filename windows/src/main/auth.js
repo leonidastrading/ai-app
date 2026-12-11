@@ -98,6 +98,15 @@ async function refreshToken() {
     uid: j.user_id, idToken: j.id_token, refreshToken: j.refresh_token,
     expiresAt: Date.now() + (parseInt(j.expires_in || "3600", 10) - 60) * 1000,
   });
+  // A session restored from the refresh token carries no profile, so fill it
+  // from the claims inside the ID token. Without this the email is empty after
+  // every relaunch and the Messages directory entry is never written.
+  try {
+    const c = JSON.parse(Buffer.from(String(j.id_token).split(".")[1], "base64url").toString("utf8"));
+    if (!session.email && c.email) session.email = c.email;
+    if (!session.name && c.name) session.name = c.name;
+    if (!session.photo && c.picture) session.photo = c.picture;
+  } catch (e) {}
   saveRefresh(j.refresh_token);
   return session.idToken;
 }

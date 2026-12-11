@@ -147,10 +147,31 @@ final class AuthStore: ObservableObject {
         let secs = Double("\(expiresIn ?? "3600")") ?? 3600
         self.expiresAt = Date().addingTimeInterval(secs - 60)
         if let uid {
-            self.account = Account(uid: uid, email: email ?? account?.email ?? "",
-                                   name: name ?? account?.name ?? "",
-                                   photo: photo ?? account?.photo ?? "")
+            // A session restored from the refresh token carries no profile, so
+            // fall back to the claims inside the ID token (email, name, picture).
+            // Without this the email is empty after every relaunch, and anything
+            // keyed on it (the Messages directory) silently never gets written.
+            let claims = Self.claims(of: self.idToken)
+            func pick(_ given: String?, _ current: String?, _ claim: String) -> String {
+                if let given, !given.isEmpty { return given }
+                if let current, !current.isEmpty { return current }
+                return (claims[claim] as? String) ?? ""
+            }
+            self.account = Account(uid: uid,
+                                   email: pick(email, account?.email, "email"),
+                                   name: pick(name, account?.name, "name"),
+                                   photo: pick(photo, account?.photo, "picture"))
         }
+    }
+
+    /// Decodes the (unverified) payload of a Firebase ID token.
+    private static func claims(of token: String?) -> [String: Any] {
+        guard let parts = token?.split(separator: "."), parts.count >= 2 else { return [:] }
+        var b64 = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while b64.count % 4 != 0 { b64 += "=" }
+        guard let data = Data(base64Encoded: b64),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+        return obj
     }
 
     // MARK: - Firestore REST (single JSON blob in users/{uid}.data)
