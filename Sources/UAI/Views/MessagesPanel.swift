@@ -9,6 +9,10 @@ struct MessagesPanel: View {
     @EnvironmentObject private var messaging: Messaging
     @EnvironmentObject private var auth: AuthStore
 
+    /// In the pop-up window the conversation stretches with the window; on the
+    /// home page it keeps a fixed height.
+    var fills = false
+
     @State private var addEmail = ""
     @State private var error: String?
     @State private var adding = false
@@ -25,8 +29,10 @@ struct MessagesPanel: View {
             header
             if let error { Text(error).font(.caption).foregroundStyle(.red) }
             if let other = messaging.openOther { conversation(other) }
+            else if fills { Spacer(minLength: 0) }
         }
         .padding(14)
+        .frame(maxHeight: fills ? .infinity : nil, alignment: .top)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(dropTargeted ? Self.blue : .white.opacity(0.08), lineWidth: dropTargeted ? 2 : 1))
         // Drop a file anywhere on the panel to attach it (no need for the paperclip).
@@ -127,7 +133,7 @@ struct MessagesPanel: View {
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
             }
-            .frame(height: 270)
+            .frame(minHeight: fills ? 140 : 270, maxHeight: fills ? .infinity : 270)
             .onChange(of: messaging.messages.last?.id) { id in
                 if let id { withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .bottom) } }
             }
@@ -345,19 +351,14 @@ struct MessagesPanel: View {
     }
 }
 
-/// The same panel in its own pop-up window, opened from the toolbar's Messages
-/// button on any screen.
-struct MessagesSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
+/// The same panel in its own resizable pop-up window, opened from the toolbar's
+/// Messages button on any screen.
+struct MessagesWindow: View {
     var body: some View {
-        VStack(spacing: 10) {
-            MessagesPanel()
-            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
-        }
-        .padding(16)
-        .frame(width: 680)
-        .background(Color(nsColor: .windowBackgroundColor))
+        MessagesPanel(fills: true)
+            .padding(12)
+            .frame(minWidth: 440, maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+            .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 

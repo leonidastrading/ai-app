@@ -77,7 +77,6 @@ struct MainView: View {
         .preferredColorScheme(.dark)
         .background(WindowConfigurator())
         .sheet(isPresented: $app.showAddAI) { AddAISheet() }
-        .sheet(isPresented: $app.showMessages) { MessagesSheet() }
         .onAppear(perform: connectNotifications)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             app.markRead()
@@ -137,6 +136,7 @@ struct TopBar: ToolbarContent {
     @EnvironmentObject private var cloud: CloudSync
     @EnvironmentObject private var messaging: Messaging
     @EnvironmentObject private var updater: Updater
+    @Environment(\.openWindow) private var openWindow
 
     private func reloadCurrent() {
         if case .provider(let id) = app.destination { webViews.reload(id) }
@@ -169,7 +169,7 @@ struct TopBar: ToolbarContent {
                 .help("A new version of UAI is available — click to install")
             }
             // Always in the toolbar, on every screen; lights up when a message is waiting.
-            Button { app.showMessages = true } label: {
+            Button { openWindow(id: "messages") } label: {
                 Label(messaging.unread > 0 ? "Messages (\(messaging.unread))" : "Messages",
                       systemImage: messaging.unread > 0 ? "message.badge.filled.fill" : "message")
                     .labelStyle(.titleAndIcon)

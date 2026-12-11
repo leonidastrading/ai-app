@@ -107,6 +107,15 @@ struct UAIApp: App {
             }
         }
 
+        // Messages pop-up: a normal, resizable window opened from the toolbar.
+        Window("Messages", id: "messages") {
+            MessagesWindow()
+                .preferredColorScheme(.dark)
+                .environmentObject(messaging)
+                .environmentObject(auth)
+        }
+        .defaultSize(width: 680, height: 600)
+
         Settings {
             SettingsView()
                 .preferredColorScheme(.dark)
