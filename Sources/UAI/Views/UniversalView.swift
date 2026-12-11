@@ -38,6 +38,7 @@ struct UniversalView: View {
                 VStack(spacing: 22) {
                     Spacer(minLength: 40)
                     hero
+                    MessagesPanel()
                     composer
                     if let preview { routePreview(preview) }
                     recents

@@ -274,7 +274,8 @@ async function msgConversations() {
       const last = ((f.last || {}).mapValue || {}).fields || {};
       out.push({ id: doc.name.split("/").pop(), participants: parts,
         other: { uid: otherUid, email: (om.email || {}).stringValue || "", name: (om.name || {}).stringValue || "", photo: (om.photo || {}).stringValue || "" },
-        lastText: (last.text || {}).stringValue || "", lastFrom: (last.from || {}).stringValue || "", lastAt: tsMs((last.at || {}).timestampValue) });
+        lastText: (last.text || {}).stringValue || "", lastFrom: (last.from || {}).stringValue || "", lastAt: tsMs((last.at || {}).timestampValue),
+        otherRead: Number((f["read_" + otherUid] || {}).integerValue || (f["read_" + otherUid] || {}).doubleValue || 0) });
     }
     return out;
   } catch (e) { return []; }
@@ -293,28 +294,58 @@ async function msgEnsure(other) {
   try { await request(url, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body }); } catch (e) {}
 }
 
+// Attachment bytes are fetched once per message and cached, so polling the
+// thread (every few seconds) only transfers the small text fields.
+const attCache = new Map();
 async function msgThread(convId) {
   const token = await validToken(); if (!token) return [];
-  const url = fsBase() + "/conversations/" + convId + "/messages?orderBy=at&pageSize=300";
+  const mask = ["from", "text", "at", "att.name", "att.type"].map((m) => "&mask.fieldPaths=" + m).join("");
+  const url = fsBase() + "/conversations/" + convId + "/messages?orderBy=at&pageSize=300" + mask;
   try {
     const r = await request(url, { headers: { Authorization: "Bearer " + token } });
     const docs = (r.json && r.json.documents) || [];
-    return docs.map((d) => { const f = d.fields || {}; return { id: d.name.split("/").pop(), from: (f.from || {}).stringValue || "", text: (f.text || {}).stringValue || "", at: tsMs((f.at || {}).timestampValue) }; });
+    const out = [];
+    for (const d of docs) {
+      const f = d.fields || {};
+      const a = ((f.att || {}).mapValue || {}).fields;
+      let att = null;
+      if (a) {
+        if (!attCache.has(d.name)) {
+          try {
+            const one = await request("https://firestore.googleapis.com/v1/" + d.name + "?mask.fieldPaths=att.data", { headers: { Authorization: "Bearer " + token } });
+            const data = ((((one.json || {}).fields || {}).att || {}).mapValue || {}).fields;
+            attCache.set(d.name, (data && data.data && data.data.stringValue) || "");
+          } catch (e) { /* retry next poll */ }
+        }
+        att = { name: (a.name || {}).stringValue || "file", type: (a.type || {}).stringValue || "", data: attCache.get(d.name) || "" };
+      }
+      out.push({ id: d.name.split("/").pop(), from: (f.from || {}).stringValue || "", text: (f.text || {}).stringValue || "", at: tsMs((f.at || {}).timestampValue), att });
+    }
+    return out;
   } catch (e) { return []; }
 }
 
-async function msgSend(convId, text) {
+async function msgMarkRead(convId, at) {
+  const token = await validToken(); if (!token || !session) return false;
+  const field = "read_" + session.uid;
+  const body = { fields: {} }; body.fields[field] = { integerValue: String(Math.round(Number(at) || 0)) };
+  try { await request(fsBase() + "/conversations/" + convId + "?updateMask.fieldPaths=" + encodeURIComponent(field),
+    { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body }); return true; } catch (e) { return false; }
+}
+
+async function msgSend(convId, text, att) {
   const token = await validToken(); if (!token || !session) return false;
   const now = new Date().toISOString();
   try {
     await request(fsBase() + "/conversations/" + convId + "/messages", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: { fields: { from: { stringValue: session.uid }, text: { stringValue: String(text) }, at: { timestampValue: now } } } });
+      body: { fields: Object.assign({ from: { stringValue: session.uid }, text: { stringValue: String(text || "") }, at: { timestampValue: now } },
+        att && att.data ? { att: { mapValue: { fields: { name: { stringValue: String(att.name || "file") }, type: { stringValue: String(att.type || "") }, data: { stringValue: String(att.data) } } } } } : {}) } });
     const url = fsBase() + "/conversations/" + convId + "?updateMask.fieldPaths=last&updateMask.fieldPaths=at";
     await request(url, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-      body: { fields: { last: { mapValue: { fields: { text: { stringValue: String(text) }, from: { stringValue: session.uid }, at: { timestampValue: now } } } }, at: { timestampValue: now } } } });
+      body: { fields: { last: { mapValue: { fields: { text: { stringValue: String(text || "📎 Attachment") }, from: { stringValue: session.uid }, at: { timestampValue: now } } } }, at: { timestampValue: now } } } });
     return true;
   } catch (e) { return false; }
 }
 
 module.exports = { signIn, signOut, restore, current: publicSession, pull, push, pullRecents, pushRecents,
-  msgPublishSelf, msgLookup, msgConversations, msgEnsure, msgThread, msgSend };
+  msgPublishSelf, msgLookup, msgConversations, msgEnsure, msgThread, msgSend, msgMarkRead };

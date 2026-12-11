@@ -224,24 +224,9 @@
     </form>
   </dialog>
 
-  <dialog id="messages-dialog">
-    <div class="msg-wrap">
-      <aside class="msg-side">
-        <div class="msg-side-head"><strong>Messages</strong><button id="msg-close" class="ghost">Close</button></div>
-        <form id="msg-add" class="msg-add"><input id="msg-add-email" type="email" placeholder="Add by Gmail address…" autocomplete="off"><button class="primary" type="submit">Add</button></form>
-        <p id="msg-add-err" class="msg-add-err"></p>
-        <div id="msg-list" class="msg-list"></div>
-      </aside>
-      <section class="msg-main">
-        <div id="msg-thread-head" class="msg-thread-head"></div>
-        <div id="msg-thread" class="msg-thread"><div class="msg-empty">Pick a conversation, or add someone by their Gmail address.</div></div>
-        <form id="msg-compose" class="msg-compose" hidden><textarea id="msg-text" rows="1" placeholder="Message…"></textarea><button class="primary" type="submit">Send</button></form>
-      </section>
-    </div>
-  </dialog>
-
   <script src="galaxy.js"></script>
   <script src="renderer.js"></script>
   <script src="messaging.js"></script>
+  <script src="messages-ui.js"></script>
 </body>
 </html>

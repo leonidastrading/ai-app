@@ -19,11 +19,21 @@ struct ChatContact: Identifiable, Hashable {
 
 struct ChatMessage: Identifiable, Hashable {
     var id: String; var from: String; var text: String; var at: Double
+    var attName: String = ""; var attType: String = ""
+    var hasAttachment: Bool { !attName.isEmpty || !attType.isEmpty }
+    var isImage: Bool { attType.hasPrefix("image/") }
+}
+
+/// A file about to be sent. `dataURL` is "data:<mime>;base64,…" and is stored
+/// inline in the message, so it has to stay small (see Messaging.maxDataURL).
+struct ChatAttachment: Equatable {
+    var name: String; var type: String; var dataURL: String
 }
 
 struct Conversation: Identifiable, Hashable {
     var id: String; var participants: [String]; var other: ChatContact
     var lastText: String; var lastAt: Double; var lastFrom: String
+    var otherRead: Double = 0
 }
 
 @MainActor
@@ -37,6 +47,15 @@ final class Messaging: ObservableObject {
     @Published private(set) var unread = 0
     @Published var lookupError: String?
 
+    /// Set by the panel while it is on screen, so "you're looking at it" is true
+    /// only then (drives unread, notifications and read receipts).
+    var panelVisible = false
+    static let maxDataURL = 700_000
+    static let maxFileBytes = 500_000
+
+    private var attData: [String: String] = [:]      // message id -> data URL
+    private var images: [String: NSImage] = [:]
+    private var sentRead: [String: Double] = [:]
     private var lastSeen: [String: Double] = [:]
     private var convTimer: Timer?
     private var msgTimer: Timer?
@@ -55,7 +74,7 @@ final class Messaging: ObservableObject {
         guard !started else { return }
         started = true
         Task { await publishSelf(); await refreshConversations() }
-        convTimer = Timer.scheduledTimer(withTimeInterval: 8, repeats: true) { [weak self] _ in
+        convTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refreshConversations() }
         }
     }
@@ -65,6 +84,7 @@ final class Messaging: ObservableObject {
         msgTimer?.invalidate(); msgTimer = nil
         started = false; firstConvLoad = true
         conversations = []; messages = []; openConvId = nil; openOther = nil; unread = 0; lastSeen = [:]
+        attData = [:]; images = [:]; sentRead = [:]
     }
 
     // MARK: REST plumbing
@@ -108,6 +128,13 @@ final class Messaging: ObservableObject {
     }
     private func dMap(_ v: Any?) -> [String: Any] {
         (((v as? [String: Any])?["mapValue"] as? [String: Any])?["fields"] as? [String: Any]) ?? [:]
+    }
+    private func dN(_ v: Any?) -> Double {
+        guard let d = v as? [String: Any] else { return 0 }
+        if let s = d["integerValue"] as? String { return Double(s) ?? 0 }
+        if let n = d["integerValue"] as? NSNumber { return n.doubleValue }
+        if let n = d["doubleValue"] as? NSNumber { return n.doubleValue }
+        return 0
     }
     private func dT(_ v: Any?) -> Double {
         guard let s = (v as? [String: Any])?["timestampValue"] as? String else { return 0 }
@@ -184,7 +211,8 @@ final class Messaging: ObservableObject {
             let other = ChatContact(uid: otherUid, email: dS(om["email"]), name: dS(om["name"]), photo: dS(om["photo"]))
             let last = dMap(f["last"])
             list.append(Conversation(id: cid, participants: parts, other: other,
-                                     lastText: dS(last["text"]), lastAt: dT(last["at"]), lastFrom: dS(last["from"])))
+                                     lastText: dS(last["text"]), lastAt: dT(last["at"]), lastFrom: dS(last["from"]),
+                                     otherRead: dN(f["read_" + otherUid])))
         }
         list.sort { $0.lastAt > $1.lastAt }
 
@@ -192,9 +220,9 @@ final class Messaging: ObservableObject {
             if firstConvLoad { lastSeen[c.id] = max(lastSeen[c.id] ?? 0, c.lastAt); continue }
             let incoming = c.lastAt > 0 && c.lastFrom != me.uid && c.lastAt > (lastSeen[c.id] ?? 0)
             if incoming {
-                let lookingAtIt = (openConvId == c.id) && NSApp.isActive
+                let lookingAtIt = (openConvId == c.id) && NSApp.isActive && panelVisible
                 if !lookingAtIt {
-                    Notifier.shared.announce(title: c.other.displayName, body: c.lastText.isEmpty ? "New message" : c.lastText)
+                    Notifier.shared.announce(title: c.other.displayName, body: c.lastText.isEmpty ? "Sent an attachment" : c.lastText)
                 }
             }
         }
@@ -216,7 +244,7 @@ final class Messaging: ObservableObject {
         await refreshMessages()
         if let cid = openConvId { markSeen(cid) }
         msgTimer?.invalidate()
-        msgTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+        msgTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refreshMessages() }
         }
     }
@@ -228,32 +256,73 @@ final class Messaging: ObservableObject {
 
     func refreshMessages() async {
         guard let cid = openConvId else { return }
-        let (code, obj) = await request("\(base)/conversations/\(cid)/messages",
-                                        queries: [URLQueryItem(name: "orderBy", value: "at"),
-                                                  URLQueryItem(name: "pageSize", value: "300")])
-        guard code == 200, let o = obj as? [String: Any] else { return }
+        // Text fields only: attachment bytes are fetched once per message and
+        // cached, so polling stays light even in a thread full of photos.
+        var queries = [URLQueryItem(name: "orderBy", value: "at"), URLQueryItem(name: "pageSize", value: "300")]
+        for f in ["from", "text", "at", "att.name", "att.type"] { queries.append(URLQueryItem(name: "mask.fieldPaths", value: f)) }
+        let (code, obj) = await request("\(base)/conversations/\(cid)/messages", queries: queries)
+        guard code == 200, let o = obj as? [String: Any], cid == openConvId else { return }
         let docs = (o["documents"] as? [[String: Any]]) ?? []
         var msgs: [ChatMessage] = []
         for d in docs {
             guard let name = d["name"] as? String, let f = d["fields"] as? [String: Any] else { continue }
+            let att = dMap(f["att"])
             msgs.append(ChatMessage(id: String(name.split(separator: "/").last ?? ""),
-                                    from: dS(f["from"]), text: dS(f["text"]), at: dT(f["at"])))
+                                    from: dS(f["from"]), text: dS(f["text"]), at: dT(f["at"]),
+                                    attName: dS(att["name"]), attType: dS(att["type"])))
         }
-        messages = msgs
-        if let last = msgs.last?.at, cid == openConvId { lastSeen[cid] = max(lastSeen[cid] ?? 0, last) }
+        if msgs != messages { messages = msgs }
+        for m in msgs where m.hasAttachment && attData[m.id] == nil { await loadAttachment(cid: cid, id: m.id) }
+        if let last = msgs.last?.at, lookingAtThread { lastSeen[cid] = max(lastSeen[cid] ?? 0, last) }
         recomputeUnread()
+        await sendReceiptIfLooking()
     }
 
-    func send(_ text: String) async {
-        guard let me = auth.account, let cid = openConvId else { return }
+    private var lookingAtThread: Bool { openConvId != nil && NSApp.isActive && panelVisible }
+
+    private func loadAttachment(cid: String, id: String) async {
+        let (code, obj) = await request("\(base)/conversations/\(cid)/messages/\(id)",
+                                        queries: [URLQueryItem(name: "mask.fieldPaths", value: "att.data")])
+        guard code == 200, let f = (obj as? [String: Any])?["fields"] as? [String: Any] else { return }
+        let url = dS(dMap(f["att"])["data"])
+        attData[id] = url
+        if let data = Self.bytes(ofDataURL: url), let img = NSImage(data: data) { images[id] = img }
+        objectWillChange.send()
+    }
+
+    static func bytes(ofDataURL s: String) -> Data? {
+        guard let comma = s.firstIndex(of: ",") else { return nil }
+        return Data(base64Encoded: String(s[s.index(after: comma)...]))
+    }
+    func image(for m: ChatMessage) -> NSImage? { images[m.id] }
+    func fileData(for m: ChatMessage) -> Data? { attData[m.id].flatMap(Self.bytes(ofDataURL:)) }
+
+    /// Tell the other person how far I've read — only while I'm really looking.
+    func sendReceiptIfLooking() async {
+        guard lookingAtThread, let cid = openConvId, let me = auth.account else { return }
+        let newest = messages.filter { $0.from != me.uid }.map(\.at).max() ?? 0
+        guard newest > (sentRead[cid] ?? 0) else { return }
+        sentRead[cid] = newest
+        let field = "read_" + me.uid
+        _ = await request("\(base)/conversations/\(cid)", method: "PATCH",
+                          body: ["fields": [field: ["integerValue": String(Int64(newest))]]],
+                          queries: [URLQueryItem(name: "updateMask.fieldPaths", value: field)])
+    }
+
+    @discardableResult
+    func send(_ text: String, attachment: ChatAttachment? = nil) async -> Bool {
+        guard let me = auth.account, let cid = openConvId else { return false }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return }
+        guard !t.isEmpty || attachment != nil else { return false }
         let now = Date()
-        let msg: [String: Any] = ["fields": ["from": vS(me.uid), "text": vS(t), "at": vT(now)]]
-        let (code, _) = await request("\(base)/conversations/\(cid)/messages", method: "POST", body: msg)
-        guard code == 200 else { return }
+        var fields: [String: Any] = ["from": vS(me.uid), "text": vS(t), "at": vT(now)]
+        if let a = attachment {
+            fields["att"] = vMap(["name": vS(a.name), "type": vS(a.type), "data": vS(a.dataURL)])
+        }
+        let (code, _) = await request("\(base)/conversations/\(cid)/messages", method: "POST", body: ["fields": fields])
+        guard code == 200 else { return false }
         let lastFields: [String: Any] = ["fields": [
-            "last": vMap(["text": vS(t), "from": vS(me.uid), "at": vT(now)]),
+            "last": vMap(["text": vS(t.isEmpty ? "📎 Attachment" : t), "from": vS(me.uid), "at": vT(now)]),
             "at": vT(now),
         ]]
         _ = await request("\(base)/conversations/\(cid)", method: "PATCH", body: lastFields, queries: [
@@ -262,7 +331,11 @@ final class Messaging: ObservableObject {
         ])
         await refreshMessages()
         markSeen(cid)
+        return true
     }
+
+    /// The time the other person has read up to in the open thread.
+    var otherReadAt: Double { conversations.first { $0.id == openConvId }?.otherRead ?? 0 }
 
     // MARK: unread
 

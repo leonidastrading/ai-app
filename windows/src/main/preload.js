@@ -46,5 +46,6 @@ contextBridge.exposeInMainWorld("api", {
   msgConversations: () => ipcRenderer.invoke("msg:conversations"),
   msgEnsure: (other) => ipcRenderer.invoke("msg:ensure", other),
   msgThread: (convId) => ipcRenderer.invoke("msg:thread", convId),
-  msgSend: (convId, text) => ipcRenderer.invoke("msg:send", convId, text),
+  msgSend: (convId, text, att) => ipcRenderer.invoke("msg:send", convId, text, att),
+  msgMarkRead: (convId, at) => ipcRenderer.invoke("msg:markRead", convId, at),
 });

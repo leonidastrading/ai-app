@@ -77,7 +77,6 @@ struct MainView: View {
         .preferredColorScheme(.dark)
         .background(WindowConfigurator())
         .sheet(isPresented: $app.showAddAI) { AddAISheet() }
-        .sheet(isPresented: $app.showMessages) { MessagesView() }
         .onAppear(perform: connectNotifications)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             app.markRead()
@@ -168,12 +167,15 @@ struct TopBar: ToolbarContent {
                 .tint(.red)
                 .help("A new version of UAI is available — click to install")
             }
-            Button { app.showMessages = true } label: {
+            // Always in the toolbar, on every screen; lights up when a message is waiting.
+            Button { app.go(.universal); app.showMessages = true } label: {
                 Label(messaging.unread > 0 ? "Messages (\(messaging.unread))" : "Messages",
-                      systemImage: messaging.unread > 0 ? "message.badge.fill" : "message")
+                      systemImage: messaging.unread > 0 ? "message.badge.filled.fill" : "message")
                     .labelStyle(.titleAndIcon)
+                    .foregroundStyle(messaging.unread > 0 ? Theme.pink : Color.primary)
             }
-            .help("Message other UAI users")
+            .tint(messaging.unread > 0 ? Theme.pink : nil)
+            .help(messaging.unread > 0 ? "You have unread messages" : "Message other UAI users")
             Button { app.toggleMemory() } label: {
                 Label("Memory", systemImage: "brain.head.profile")
                     .labelStyle(.titleAndIcon)
