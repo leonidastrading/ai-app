@@ -14,6 +14,7 @@ struct MessagesPanel: View {
     @State private var adding = false
     @State private var draft = ""
     @State private var pending: ChatAttachment?
+    @State private var dropTargeted = false
     @FocusState private var composing: Bool
 
     private static let blue = Color(red: 0.24, green: 0.58, blue: 0.97)
@@ -27,7 +28,15 @@ struct MessagesPanel: View {
         }
         .padding(14)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(dropTargeted ? Self.blue : .white.opacity(0.08), lineWidth: dropTargeted ? 2 : 1))
+        // Drop a file anywhere on the panel to attach it (no need for the paperclip).
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { providers in
+            guard messaging.openOther != nil, let p = providers.first else { return false }
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                if let url { DispatchQueue.main.async { attach(url) } }
+            }
+            return true
+        }
         .onAppear { messaging.visiblePanels += 1 }
         .onDisappear { messaging.visiblePanels = max(0, messaging.visiblePanels - 1) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -244,7 +253,12 @@ struct MessagesPanel: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        guard panel.runModal() == .OK, let url = panel.url, let data = try? Data(contentsOf: url) else { return }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        attach(url)
+    }
+
+    private func attach(_ url: URL) {
+        guard let data = try? Data(contentsOf: url) else { error = "Couldn't read that file."; return }
         error = nil
         let type = UTType(filenameExtension: url.pathExtension)
         if type?.conforms(to: .image) == true, let img = NSImage(data: data), let jpeg = Self.shrunkJPEG(img) {

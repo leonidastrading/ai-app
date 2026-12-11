@@ -405,3 +405,4 @@ dialog menu #add-ok { background: var(--indigo); color: #fff; }
 #msgx-dialog .msgx-thread { height: min(380px, 50vh); }
 .msgx-dialog-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
 .msgx-dialog-foot button { padding: 7px 16px; border-radius: 8px; border: 1px solid var(--border); }
+.msgx.dropping { border-color: var(--msgx-blue); box-shadow: 0 0 0 2px rgba(61,147,247,.35); }

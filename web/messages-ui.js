@@ -92,6 +92,18 @@
       var items = (e.clipboardData && e.clipboardData.items) || [];
       for (var i = 0; i < items.length; i++) if (items[i].kind === "file") { var f = items[i].getAsFile(); if (f) { e.preventDefault(); attach(f); return; } }
     });
+    // Drop a file anywhere on the panel to attach it (no need for the paperclip).
+    root.addEventListener("dragover", function (e) {
+      if (!openId || !e.dataTransfer || Array.prototype.indexOf.call(e.dataTransfer.types || [], "Files") < 0) return;
+      e.preventDefault(); e.dataTransfer.dropEffect = "copy"; root.classList.add("dropping");
+    });
+    root.addEventListener("dragleave", function (e) { if (!root.contains(e.relatedTarget)) root.classList.remove("dropping"); });
+    root.addEventListener("drop", function (e) {
+      root.classList.remove("dropping");
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (!f || !openId) return;
+      e.preventDefault(); e.stopPropagation(); attach(f);
+    });
     var em = q(".msgx-emoji");
     em.innerHTML = EMOJI.map(function (x) { return '<button type="button">' + x + "</button>"; }).join("");
     em.addEventListener("click", function (e) {
