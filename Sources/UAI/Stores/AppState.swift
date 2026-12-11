@@ -32,6 +32,7 @@ final class AppState: ObservableObject {
     /// A copied link (e.g. an emailed sign-in link) UAI offers to open in an AI.
     @Published var pendingLink: (provider: ProviderID, url: URL)?
     @Published var showAddAI = false
+    @Published var showMessages = false
     @Published var showRightBar: Bool = UserDefaults.standard.object(forKey: "ui.rightBar") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showRightBar, forKey: "ui.rightBar") }
     }

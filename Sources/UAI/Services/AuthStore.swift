@@ -283,6 +283,10 @@ final class AuthStore: ObservableObject {
         } catch { return nil }
     }
 
+    /// A valid Firebase ID token for authorized Firestore/Storage REST calls,
+    /// or nil when signed out / refresh failed. Used by the Messaging service.
+    func firestoreToken() async -> String? { try? await validToken() }
+
     // MARK: - HTTP helpers
 
     private func postForm(url: String, body: String) async throws -> [String: Any] {

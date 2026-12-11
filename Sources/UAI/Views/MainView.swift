@@ -8,6 +8,7 @@ struct MainView: View {
     @EnvironmentObject private var recents: GlobalRecents
     @EnvironmentObject private var auth: AuthStore
     @EnvironmentObject private var cloud: CloudSync
+    @EnvironmentObject private var messaging: Messaging
     @EnvironmentObject private var updater: Updater
     @ObservedObject private var registry = ProviderRegistry.shared
 
@@ -25,10 +26,11 @@ struct MainView: View {
             updater.onUpdateFound = { [weak history] version in history?.addUpdate(version: version) }
             if updater.updateAvailable { history.addUpdate(version: updater.availableVersion) }
             // Try to resume a saved session on launch; pull cloud data if signed in.
-            if await auth.restore() { await cloud.startAfterSignIn() }
+            if await auth.restore() { await cloud.startAfterSignIn(); messaging.startAfterSignIn() }
         }
         .onChange(of: auth.isSignedIn) { signedIn in
-            if signedIn { Task { await cloud.startAfterSignIn() } }
+            if signedIn { Task { await cloud.startAfterSignIn() }; messaging.startAfterSignIn() }
+            else { messaging.stop() }
         }
     }
 
@@ -75,6 +77,7 @@ struct MainView: View {
         .preferredColorScheme(.dark)
         .background(WindowConfigurator())
         .sheet(isPresented: $app.showAddAI) { AddAISheet() }
+        .sheet(isPresented: $app.showMessages) { MessagesView() }
         .onAppear(perform: connectNotifications)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             app.markRead()
@@ -132,6 +135,7 @@ struct TopBar: ToolbarContent {
     @EnvironmentObject private var app: AppState
     @EnvironmentObject private var webViews: WebViewStore
     @EnvironmentObject private var cloud: CloudSync
+    @EnvironmentObject private var messaging: Messaging
     @EnvironmentObject private var updater: Updater
 
     private func reloadCurrent() {
@@ -164,6 +168,12 @@ struct TopBar: ToolbarContent {
                 .tint(.red)
                 .help("A new version of UAI is available — click to install")
             }
+            Button { app.showMessages = true } label: {
+                Label(messaging.unread > 0 ? "Messages (\(messaging.unread))" : "Messages",
+                      systemImage: messaging.unread > 0 ? "message.badge.fill" : "message")
+                    .labelStyle(.titleAndIcon)
+            }
+            .help("Message other UAI users")
             Button { app.toggleMemory() } label: {
                 Label("Memory", systemImage: "brain.head.profile")
                     .labelStyle(.titleAndIcon)

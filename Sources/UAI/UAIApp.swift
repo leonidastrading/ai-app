@@ -16,6 +16,7 @@ struct UAIApp: App {
     @StateObject private var recents: GlobalRecents
     @StateObject private var auth: AuthStore
     @StateObject private var cloud: CloudSync
+    @StateObject private var messaging: Messaging
     @ObservedObject private var registry = ProviderRegistry.shared
 
     init() {
@@ -36,6 +37,7 @@ struct UAIApp: App {
         _recents = StateObject(wrappedValue: recents)
         _auth = StateObject(wrappedValue: auth)
         _cloud = StateObject(wrappedValue: CloudSync(auth: auth, memory: memory, universal: universal, profile: profile))
+        _messaging = StateObject(wrappedValue: Messaging(auth: auth))
     }
 
     var body: some Scene {
@@ -52,6 +54,7 @@ struct UAIApp: App {
                 .environmentObject(recents)
                 .environmentObject(auth)
                 .environmentObject(cloud)
+                .environmentObject(messaging)
                 .environmentObject(updater)
                 .frame(minWidth: 960, minHeight: 640)
         }
