@@ -398,3 +398,10 @@ dialog menu #add-ok { background: var(--indigo); color: #fff; }
 .msgx-attach, .msgx-emoji-btn { font-size: 18px; width: 32px; height: 34px; opacity: .8; }
 .msgx-send { width: 32px; height: 32px; border-radius: 50%; background: var(--msgx-blue); color: #fff; font-weight: 800; font-size: 16px; }
 #messages-btn.lit, #btn-messages.lit { color: #fff; border-color: var(--pink); background: rgba(241,115,173,.22); box-shadow: 0 0 0 1px var(--pink), 0 0 14px rgba(241,115,173,.55); }
+
+#msgx-dialog { width: min(720px, 94vw); padding: 16px; border: 1px solid var(--border); border-radius: 18px; background: #0f1115; color: var(--text); }
+#msgx-dialog::backdrop { background: rgba(0,0,0,.55); }
+#msgx-dialog .msgx { margin: 0; max-width: none; }
+#msgx-dialog .msgx-thread { height: min(380px, 50vh); }
+.msgx-dialog-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+.msgx-dialog-foot button { padding: 7px 16px; border-radius: 8px; border: 1px solid var(--border); }

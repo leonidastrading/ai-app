@@ -14,8 +14,6 @@
   window.UAIMsgBackend = {
     start: function (u) {
       ui = u;
-      var btn = document.getElementById("btn-messages");
-      if (btn) btn.addEventListener("click", function () { try { select("__universal__"); } catch (e) {} });
       (async function wait() {
         try { me = await api.authCurrent(); } catch (e) { me = null; }
         if (!me || !me.uid) return setTimeout(wait, 1500);

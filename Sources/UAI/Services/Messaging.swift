@@ -49,7 +49,8 @@ final class Messaging: ObservableObject {
 
     /// Set by the panel while it is on screen, so "you're looking at it" is true
     /// only then (drives unread, notifications and read receipts).
-    var panelVisible = false
+    var visiblePanels = 0
+    var panelVisible: Bool { visiblePanels > 0 }
     static let maxDataURL = 700_000
     static let maxFileBytes = 500_000
 

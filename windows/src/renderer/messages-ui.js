@@ -110,9 +110,32 @@
     });
 
     var jump = document.getElementById("messages-btn") || document.getElementById("btn-messages");
-    if (jump) jump.addEventListener("click", function () {
-      setTimeout(function () { try { root.scrollIntoView({ behavior: "smooth", block: "center" }); q(".msgx-add input").focus(); } catch (e) {} }, 60);
-    });
+    if (jump) jump.addEventListener("click", popOut);
+  }
+
+  // The toolbar button opens the same panel in a pop-up window, from any
+  // screen; closing it puts the panel back above the prompt.
+  function popOut() {
+    if (!root) return;
+    var dlg = document.getElementById("msgx-dialog");
+    if (!dlg) {
+      dlg = document.createElement("dialog");
+      dlg.id = "msgx-dialog";
+      dlg.innerHTML = '<div class="msgx-slot"></div><div class="msgx-dialog-foot"><button type="button">Done</button></div>';
+      document.body.appendChild(dlg);
+      dlg.querySelector("button").onclick = function () { dlg.close(); };
+      dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+      dlg.addEventListener("close", function () {
+        var anchor = document.getElementById("ask-form") || document.getElementById("universal-form");
+        if (anchor && root) anchor.parentNode.insertBefore(root, anchor);
+      });
+    }
+    if (dlg.open) return;
+    dlg.querySelector(".msgx-slot").appendChild(root);
+    try { dlg.showModal(); } catch (e) {}
+    var box = q(".msgx-thread"); if (box) box.scrollTop = box.scrollHeight;
+    if (openId) { markSeen(openId); sendReceipt(); }
+    try { (openId ? q(".msgx-compose textarea") : q(".msgx-add input")).focus(); } catch (e) {}
   }
 
   function err(msg) { var e = q(".msgx-err"); if (e) e.textContent = msg || ""; }

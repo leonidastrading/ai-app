@@ -28,8 +28,8 @@ struct MessagesPanel: View {
         .padding(14)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(.white.opacity(0.08)))
-        .onAppear { messaging.panelVisible = true }
-        .onDisappear { messaging.panelVisible = false }
+        .onAppear { messaging.visiblePanels += 1 }
+        .onDisappear { messaging.visiblePanels = max(0, messaging.visiblePanels - 1) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if let id = messaging.openConvId { messaging.markSeen(id) }
             Task { await messaging.sendReceiptIfLooking() }
@@ -328,6 +328,22 @@ struct MessagesPanel: View {
             Circle().fill(Color.purple.opacity(0.6))
             Text(String(c.displayName.prefix(1)).uppercased()).font(.system(size: size * 0.45, weight: .semibold)).foregroundStyle(.white)
         }
+    }
+}
+
+/// The same panel in its own pop-up window, opened from the toolbar's Messages
+/// button on any screen.
+struct MessagesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 10) {
+            MessagesPanel()
+            HStack { Spacer(); Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) }
+        }
+        .padding(16)
+        .frame(width: 680)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 

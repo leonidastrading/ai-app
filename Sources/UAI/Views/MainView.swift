@@ -77,6 +77,7 @@ struct MainView: View {
         .preferredColorScheme(.dark)
         .background(WindowConfigurator())
         .sheet(isPresented: $app.showAddAI) { AddAISheet() }
+        .sheet(isPresented: $app.showMessages) { MessagesSheet() }
         .onAppear(perform: connectNotifications)
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             app.markRead()
@@ -168,7 +169,7 @@ struct TopBar: ToolbarContent {
                 .help("A new version of UAI is available — click to install")
             }
             // Always in the toolbar, on every screen; lights up when a message is waiting.
-            Button { app.go(.universal); app.showMessages = true } label: {
+            Button { app.showMessages = true } label: {
                 Label(messaging.unread > 0 ? "Messages (\(messaging.unread))" : "Messages",
                       systemImage: messaging.unread > 0 ? "message.badge.filled.fill" : "message")
                     .labelStyle(.titleAndIcon)
