@@ -9,6 +9,10 @@
   if (!window.firebase) return;
   var db = null, me = null, ui = null, convUnsub = null, msgUnsub = null;
   var FV = function () { return firebase.firestore.FieldValue; };
+  var QUOTA = "Messages are paused: today's free Firebase limit is used up. They come back when it resets (around midnight Pacific).";
+  function isQuota(e) { return !!e && (e.code === "resource-exhausted" || /quota|resource.?exhausted/i.test(String(e.message || ""))); }
+  function fail(e) { if (ui && ui.setError) ui.setError(isQuota(e) ? QUOTA : ""); }
+  function ok() { if (ui && ui.setError) ui.setError(""); }
   function ms(at) { try { return at && at.toMillis ? at.toMillis() : 0; } catch (e) { return 0; } }
 
   function mountButton() {
@@ -46,8 +50,8 @@
                 lastText: (d.last && d.last.text) || "", lastFrom: (d.last && d.last.from) || "", lastAt: ms(d.last && d.last.at),
                 otherRead: Number(d["read_" + ouid] || 0) });
             });
-            ui.setConversations(list);
-          }, function () {});
+            ok(); ui.setConversations(list);
+          }, fail);
         });
       })();
     },
@@ -60,14 +64,14 @@
       members[other.uid] = { email: other.email || "", name: other.name || "", photo: other.photo || "" };
       if (msgUnsub) { msgUnsub(); msgUnsub = null; }
       return ref.set({ participants: [me.uid, other.uid].sort(), members: members, at: FV().serverTimestamp() }, { merge: true }).then(function () {
-        msgUnsub = ref.collection("messages").orderBy("at", "asc").onSnapshot(function (qs) {
+        msgUnsub = ref.collection("messages").orderBy("at", "asc").limitToLast(80).onSnapshot(function (qs) {
           var items = [];
           qs.forEach(function (doc) {
             var d = doc.data({ serverTimestamps: "estimate" });
             items.push({ id: doc.id, from: d.from, text: d.text || "", at: ms(d.at), att: d.att || null });
           });
           ui.setThread(id, items);
-        }, function () {});
+        }, fail);
       });
     },
     close: function () { if (msgUnsub) { msgUnsub(); msgUnsub = null; } },
@@ -77,7 +81,7 @@
       if (att) msg.att = { name: att.name, type: att.type, data: att.data };
       return ref.collection("messages").add(msg).then(function () {
         return ref.set({ last: { text: text || "📎 Attachment", from: me.uid, at: FV().serverTimestamp() }, at: FV().serverTimestamp() }, { merge: true });
-      }).then(function () { return true; });
+      }).then(function () { return true; }, function (e) { if (isQuota(e)) { fail(e); return "quota"; } throw e; });
     },
     markRead: function (convId, at) {
       var patch = {}; patch["read_" + me.uid] = at;

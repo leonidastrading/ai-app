@@ -7,9 +7,11 @@ import AppKit
 //   directory/{emailLower}            { uid, email, name, photo, at }
 //   conversations/{convId}            { participants:[uidA,uidB], members:{uid:{...}}, last:{text,at,from}, at }
 //   conversations/{convId}/messages/* { from, text, at }
-// convId = the two uids sorted and joined with "__". Real-time is approximated
-// by polling (WKWebView/REST has no live listener): the conversation list every
-// ~8s, and the open thread every ~3s.
+// convId = the two uids sorted and joined with "__". REST has no live listener,
+// so the conversation list is polled, and every document a poll returns counts
+// against Firestore's daily quota. So the pace adapts (quick while a chat is
+// going, slow when idle, slower in the background), and the open thread is only
+// re-read when its conversation reports a new message.
 
 struct ChatContact: Identifiable, Hashable {
     var uid: String; var email: String; var name: String; var photo: String
@@ -46,6 +48,9 @@ final class Messaging: ObservableObject {
     @Published private(set) var openOther: ChatContact?
     @Published private(set) var unread = 0
     @Published var lookupError: String?
+    /// A standing problem with the service itself (the daily quota), shown in the panel.
+    @Published private(set) var serviceError: String?
+    static let quotaMessage = "Messages are paused: today's free Firebase limit is used up. They come back when it resets (around midnight Pacific)."
 
     /// Set by the panel while it is on screen, so "you're looking at it" is true
     /// only then (drives unread, notifications and read receipts).
@@ -59,7 +64,14 @@ final class Messaging: ObservableObject {
     private var sentRead: [String: Double] = [:]
     private var lastSeen: [String: Double] = [:]
     private var convTimer: Timer?
-    private var msgTimer: Timer?
+    private var threadCache: [String: [ChatMessage]] = [:]   // what's loaded per conversation
+    private var syncedAt: [String: Double] = [:]             // conversation lastAt the cache reflects
+    private var lastPoll = Date.distantPast
+    private var lastActivity = Date.distantPast
+    private var polling = false
+    private var notified: [String: Double] = [:]             // newest lastAt already announced
+    private var activeObserver: NSObjectProtocol?
+    static let threadFull = 80, threadTail = 12
     private var started = false
     private var firstConvLoad = true
 
@@ -75,14 +87,34 @@ final class Messaging: ObservableObject {
         guard !started else { return }
         started = true
         Task { await publishSelf(); await refreshConversations() }
-        convTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refreshConversations() }
+        convTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.tick() }
         }
+        activeObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, Date().timeIntervalSince(self.lastPoll) > 3 else { return }
+                await self.refreshConversations()
+            }
+        }
+    }
+
+    /// Seconds between conversation polls: quick for two minutes after anything
+    /// happens, slow while the app is merely open, slower in the background.
+    private var pollInterval: TimeInterval {
+        if Date().timeIntervalSince(lastActivity) < 120 { return 4 }
+        return NSApp.isActive ? 15 : 45
+    }
+    private func bump() { lastActivity = Date() }
+    private func tick() async {
+        guard Date().timeIntervalSince(lastPoll) >= pollInterval else { return }
+        await refreshConversations()
     }
 
     func stop() {
         convTimer?.invalidate(); convTimer = nil
-        msgTimer?.invalidate(); msgTimer = nil
+        if let o = activeObserver { NotificationCenter.default.removeObserver(o); activeObserver = nil }
+        threadCache = [:]; syncedAt = [:]; notified = [:]; serviceError = nil
         started = false; firstConvLoad = true
         conversations = []; messages = []; openConvId = nil; openOther = nil; unread = 0; lastSeen = [:]
         attData = [:]; images = [:]; sentRead = [:]
@@ -112,6 +144,9 @@ final class Messaging: ObservableObject {
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            // 429 = the plan's daily quota is spent; everything is refused until it resets.
+            if code == 429 { if serviceError == nil { serviceError = Self.quotaMessage } }
+            else if code == 200, serviceError != nil { serviceError = nil }
             return (code, try? JSONSerialization.jsonObject(with: data))
         } catch { return (0, nil) }
     }
@@ -188,7 +223,9 @@ final class Messaging: ObservableObject {
     }
 
     func refreshConversations() async {
-        guard let me = auth.account else { return }
+        guard let me = auth.account, !polling else { return }
+        polling = true; lastPoll = Date()
+        defer { polling = false }
         let body: [String: Any] = ["structuredQuery": [
             "from": [["collectionId": "conversations"]],
             "where": ["fieldFilter": [
@@ -218,8 +255,10 @@ final class Messaging: ObservableObject {
         list.sort { $0.lastAt > $1.lastAt }
 
         for c in list {
-            if firstConvLoad { lastSeen[c.id] = max(lastSeen[c.id] ?? 0, c.lastAt); continue }
-            let incoming = c.lastAt > 0 && c.lastFrom != me.uid && c.lastAt > (lastSeen[c.id] ?? 0)
+            if firstConvLoad { lastSeen[c.id] = max(lastSeen[c.id] ?? 0, c.lastAt); notified[c.id] = c.lastAt; continue }
+            // Announce each new message once, not on every poll while it sits unread.
+            let incoming = c.lastAt > 0 && c.lastFrom != me.uid && c.lastAt > (notified[c.id] ?? 0)
+            notified[c.id] = max(notified[c.id] ?? 0, c.lastAt)
             if incoming {
                 let lookingAtIt = (openConvId == c.id) && NSApp.isActive && panelVisible
                 if !lookingAtIt {
@@ -229,6 +268,15 @@ final class Messaging: ObservableObject {
         }
         conversations = list
         firstConvLoad = false
+
+        // Only a change in a conversation's last message triggers a thread read.
+        var openChanged = false
+        for c in list {
+            guard let was = syncedAt[c.id] else { syncedAt[c.id] = c.lastAt; continue }
+            if c.lastAt != was { syncedAt[c.id] = c.lastAt; bump(); if c.id == openConvId { openChanged = true } }
+        }
+        if openChanged { await refreshMessages() }
+        else if let cid = openConvId, lookingAtThread { markSeen(cid); await sendReceiptIfLooking() }
         recomputeUnread()
     }
 
@@ -238,31 +286,27 @@ final class Messaging: ObservableObject {
 
     func open(contact: ChatContact) async {
         guard let me = auth.account else { return }
+        let cid = convId(me.uid, contact.uid)
         openOther = contact
-        openConvId = convId(me.uid, contact.uid)
-        messages = []
+        openConvId = cid
+        messages = threadCache[cid] ?? []
+        bump()
         await ensureConversation(contact)
         await refreshMessages()
         if let cid = openConvId { markSeen(cid) }
-        msgTimer?.invalidate()
-        msgTimer = Timer.scheduledTimer(withTimeInterval: 2.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refreshMessages() }
-        }
     }
 
     func closeThread() {
-        msgTimer?.invalidate(); msgTimer = nil
         openConvId = nil; openOther = nil; messages = []
     }
 
-    func refreshMessages() async {
-        guard let cid = openConvId else { return }
-        // Text fields only: attachment bytes are fetched once per message and
-        // cached, so polling stays light even in a thread full of photos.
-        var queries = [URLQueryItem(name: "orderBy", value: "at"), URLQueryItem(name: "pageSize", value: "300")]
+    /// The newest `limit` messages, oldest first; nil when the read failed.
+    /// Text fields only: attachment bytes are fetched once per message and cached.
+    private func fetchMessages(cid: String, limit: Int) async -> [ChatMessage]? {
+        var queries = [URLQueryItem(name: "orderBy", value: "at desc"), URLQueryItem(name: "pageSize", value: String(limit))]
         for f in ["from", "text", "at", "att.name", "att.type"] { queries.append(URLQueryItem(name: "mask.fieldPaths", value: f)) }
         let (code, obj) = await request("\(base)/conversations/\(cid)/messages", queries: queries)
-        guard code == 200, let o = obj as? [String: Any], cid == openConvId else { return }
+        guard code == 200, let o = obj as? [String: Any] else { return nil }
         let docs = (o["documents"] as? [[String: Any]]) ?? []
         var msgs: [ChatMessage] = []
         for d in docs {
@@ -272,9 +316,37 @@ final class Messaging: ObservableObject {
                                     from: dS(f["from"]), text: dS(f["text"]), at: dT(f["at"]),
                                     attName: dS(att["name"]), attType: dS(att["type"])))
         }
-        if msgs != messages { messages = msgs }
-        for m in msgs where m.hasAttachment && attData[m.id] == nil { await loadAttachment(cid: cid, id: m.id) }
-        if let last = msgs.last?.at, lookingAtThread { lastSeen[cid] = max(lastSeen[cid] ?? 0, last) }
+        return msgs.reversed()
+    }
+
+    /// Bring the open thread up to date. The first read loads the newest
+    /// `threadFull` messages; later ones fetch just the newest `threadTail` and
+    /// merge them in. A failed read leaves what is on screen alone.
+    func refreshMessages() async {
+        guard let cid = openConvId else { return }
+        let known = threadCache[cid] ?? []
+        var full = known.isEmpty
+        guard var got = await fetchMessages(cid: cid, limit: full ? Self.threadFull : Self.threadTail) else { return }
+        if !full {
+            let ids = Set(known.map(\.id))
+            if got.count >= Self.threadTail, !got.contains(where: { ids.contains($0.id) }) {
+                // Everything fetched is new: more arrived than one tail holds. Start over.
+                guard let all = await fetchMessages(cid: cid, limit: Self.threadFull) else { return }
+                got = all; full = true
+            }
+        }
+        var merged = got
+        if !full {
+            var byId: [String: ChatMessage] = [:]
+            for m in known { byId[m.id] = m }
+            for m in got { byId[m.id] = m }
+            merged = byId.values.sorted { $0.at != $1.at ? $0.at < $1.at : $0.id < $1.id }
+        }
+        threadCache[cid] = merged
+        guard cid == openConvId else { return }
+        if merged != messages { messages = merged }
+        for m in merged where m.hasAttachment && attData[m.id] == nil { await loadAttachment(cid: cid, id: m.id) }
+        if let last = merged.last?.at, lookingAtThread { lastSeen[cid] = max(lastSeen[cid] ?? 0, last) }
         recomputeUnread()
         await sendReceiptIfLooking()
     }
@@ -315,6 +387,7 @@ final class Messaging: ObservableObject {
         guard let me = auth.account, let cid = openConvId else { return false }
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty || attachment != nil else { return false }
+        bump()
         let now = Date()
         var fields: [String: Any] = ["from": vS(me.uid), "text": vS(t), "at": vT(now)]
         if let a = attachment {

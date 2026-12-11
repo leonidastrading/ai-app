@@ -27,7 +27,9 @@ struct MessagesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             header
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if let problem = error ?? messaging.serviceError {
+                Text(problem).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
             if let other = messaging.openOther { conversation(other) }
             else if fills { Spacer(minLength: 0) }
         }
@@ -250,7 +252,7 @@ struct MessagesPanel: View {
         Task {
             if !(await messaging.send(text, attachment: att)) {
                 draft = text; pending = att
-                error = "Message didn't send. Try again."
+                error = messaging.serviceError == nil ? "Message didn't send. Try again." : nil
             }
         }
     }

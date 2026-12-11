@@ -39,7 +39,11 @@ function request(urlStr, { method = "GET", headers = {}, body } = {}) {
           let json = null;
           try { json = buf ? JSON.parse(buf) : null; } catch (e) {}
           if (res.statusCode >= 200 && res.statusCode < 300) resolve({ status: res.statusCode, json, raw: buf });
-          else reject(new Error((json && json.error && (json.error.message || json.error)) || ("HTTP " + res.statusCode + ": " + buf)));
+          else {
+            const err = new Error((json && json.error && (json.error.message || json.error)) || ("HTTP " + res.statusCode + ": " + buf));
+            err.status = res.statusCode;
+            reject(err);
+          }
         });
       }
     );
@@ -256,8 +260,12 @@ async function msgLookup(email) {
   } catch (e) { return null; } // 404 = not a UAI user yet
 }
 
+// The free Firestore plan refuses everything (HTTP 429) once the day's quota is
+// spent. Callers pass that on so the panel can say so instead of going blank.
+const isQuota = (e) => !!e && (e.status === 429 || /quota|resource.?exhausted/i.test(String(e.message || "")));
+
 async function msgConversations() {
-  const token = await validToken(); if (!token || !session) return [];
+  const token = await validToken(); if (!token || !session) return null;
   const body = { structuredQuery: { from: [{ collectionId: "conversations" }],
     where: { fieldFilter: { field: { fieldPath: "participants" }, op: "ARRAY_CONTAINS", value: { stringValue: session.uid } } } } };
   try {
@@ -278,7 +286,7 @@ async function msgConversations() {
         otherRead: Number((f["read_" + otherUid] || {}).integerValue || (f["read_" + otherUid] || {}).doubleValue || 0) });
     }
     return out;
-  } catch (e) { return []; }
+  } catch (e) { return isQuota(e) ? { error: "quota" } : null; }
 }
 
 async function msgEnsure(other) {
@@ -294,35 +302,55 @@ async function msgEnsure(other) {
   try { await request(url, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body }); } catch (e) {}
 }
 
-// Attachment bytes are fetched once per message and cached, so polling the
-// thread (every few seconds) only transfers the small text fields.
+// Every document a read returns counts against the daily quota, so the thread
+// is never re-read wholesale: the newest THREAD_FULL messages load once, and
+// after that only the newest THREAD_TAIL are fetched (when the conversation
+// says something changed) and merged into the cached copy. Attachment bytes are
+// fetched once per message and cached too.
+const THREAD_FULL = 80, THREAD_TAIL = 12;
 const attCache = new Map();
-async function msgThread(convId) {
-  const token = await validToken(); if (!token) return [];
+const threadCache = new Map(); // convId -> Map(messageId -> message)
+async function fetchMessages(convId, limit, token) {
   const mask = ["from", "text", "at", "att.name", "att.type"].map((m) => "&mask.fieldPaths=" + m).join("");
-  const url = fsBase() + "/conversations/" + convId + "/messages?orderBy=at&pageSize=300" + mask;
-  try {
-    const r = await request(url, { headers: { Authorization: "Bearer " + token } });
-    const docs = (r.json && r.json.documents) || [];
-    const out = [];
-    for (const d of docs) {
-      const f = d.fields || {};
-      const a = ((f.att || {}).mapValue || {}).fields;
-      let att = null;
-      if (a) {
-        if (!attCache.has(d.name)) {
-          try {
-            const one = await request("https://firestore.googleapis.com/v1/" + d.name + "?mask.fieldPaths=att.data", { headers: { Authorization: "Bearer " + token } });
-            const data = ((((one.json || {}).fields || {}).att || {}).mapValue || {}).fields;
-            attCache.set(d.name, (data && data.data && data.data.stringValue) || "");
-          } catch (e) { /* retry next poll */ }
-        }
-        att = { name: (a.name || {}).stringValue || "file", type: (a.type || {}).stringValue || "", data: attCache.get(d.name) || "" };
+  const url = fsBase() + "/conversations/" + convId + "/messages?orderBy=" + encodeURIComponent("at desc") + "&pageSize=" + limit + mask;
+  const r = await request(url, { headers: { Authorization: "Bearer " + token } });
+  const docs = (r.json && r.json.documents) || [];
+  const out = [];
+  for (const d of docs) {
+    const f = d.fields || {};
+    const a = ((f.att || {}).mapValue || {}).fields;
+    let att = null;
+    if (a) {
+      if (!attCache.has(d.name)) {
+        try {
+          const one = await request("https://firestore.googleapis.com/v1/" + d.name + "?mask.fieldPaths=att.data", { headers: { Authorization: "Bearer " + token } });
+          const data = ((((one.json || {}).fields || {}).att || {}).mapValue || {}).fields;
+          attCache.set(d.name, (data && data.data && data.data.stringValue) || "");
+        } catch (e) { /* retried on the next fetch that includes it */ }
       }
-      out.push({ id: d.name.split("/").pop(), from: (f.from || {}).stringValue || "", text: (f.text || {}).stringValue || "", at: tsMs((f.at || {}).timestampValue), att });
+      att = { name: (a.name || {}).stringValue || "file", type: (a.type || {}).stringValue || "", data: attCache.get(d.name) || "" };
     }
-    return out;
-  } catch (e) { return []; }
+    out.push({ id: d.name.split("/").pop(), from: (f.from || {}).stringValue || "", text: (f.text || {}).stringValue || "", at: tsMs((f.at || {}).timestampValue), att });
+  }
+  return out;
+}
+// Returns the thread oldest-first, { error: "quota" }, or null when the read
+// failed (the caller keeps showing what it already has).
+async function msgThread(convId) {
+  const token = await validToken(); if (!token) return null;
+  try {
+    let known = threadCache.get(convId);
+    let full = !known || known.size === 0;
+    let got = await fetchMessages(convId, full ? THREAD_FULL : THREAD_TAIL, token);
+    if (!full && got.length >= THREAD_TAIL && !got.some((m) => known.has(m.id))) {
+      // Everything fetched is new: more arrived than one tail holds. Start over.
+      full = true; got = await fetchMessages(convId, THREAD_FULL, token);
+    }
+    if (full) known = new Map();
+    for (const m of got) known.set(m.id, m);
+    threadCache.set(convId, known);
+    return Array.from(known.values()).sort((x, y) => (x.at - y.at) || (x.id < y.id ? -1 : 1));
+  } catch (e) { return isQuota(e) ? { error: "quota" } : null; }
 }
 
 async function msgMarkRead(convId, at) {
@@ -344,7 +372,7 @@ async function msgSend(convId, text, att) {
     await request(url, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
       body: { fields: { last: { mapValue: { fields: { text: { stringValue: String(text || "📎 Attachment") }, from: { stringValue: session.uid }, at: { timestampValue: now } } } }, at: { timestampValue: now } } } });
     return true;
-  } catch (e) { return false; }
+  } catch (e) { return isQuota(e) ? "quota" : false; }
 }
 
 module.exports = { signIn, signOut, restore, current: publicSession, pull, push, pullRecents, pushRecents,

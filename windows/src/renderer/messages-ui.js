@@ -150,7 +150,8 @@
     try { (openId ? q(".msgx-compose textarea") : q(".msgx-add input")).focus(); } catch (e) {}
   }
 
-  function err(msg) { var e = q(".msgx-err"); if (e) e.textContent = msg || ""; }
+  var svcErr = "";   // a standing problem reported by the backend (e.g. quota)
+  function err(msg) { var e = q(".msgx-err"); if (e) e.textContent = msg || svcErr || ""; }
 
   // ---- people strip + badges ----
   function renderPeople() {
@@ -300,6 +301,7 @@
     if ((!text && !att) || !openId) return;
     ta.value = ""; ta.style.height = "auto"; setPending(null); q(".msgx-emoji").hidden = true; err("");
     Promise.resolve(backend.send(openId, text, att)).then(function (ok) {
+      if (ok === "quota") { ta.value = text; setPending(att); err(""); return; }
       if (ok === false) throw new Error("failed");
     }).catch(function () { ta.value = text; setPending(att); err("Message didn't send. Try again."); });
   }
@@ -326,7 +328,7 @@
         }
       });
       convs = next; firstLoad = false; saveSeen();
-      if (openId && watching()) markSeen(openId);
+      if (openId && watching()) { markSeen(openId); if (items.length) sendReceipt(); }
       renderPeople();
       if (openId && items.length) renderThread();   // refresh the Read/Delivered line
     },
@@ -337,5 +339,6 @@
       if (watching()) { markSeen(openId); sendReceipt(); }
     },
   };
+  ui.setError = function (msg) { svcErr = msg || ""; err(""); };
   backend.start(ui);
 })();
