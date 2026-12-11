@@ -41,4 +41,10 @@ contextBridge.exposeInMainWorld("api", {
   syncPush: (blob) => ipcRenderer.invoke("sync:push", blob),
   syncPullRecents: () => ipcRenderer.invoke("sync:pullRecents"),
   syncPushRecents: (arr) => ipcRenderer.invoke("sync:pushRecents", arr),
+  msgPublishSelf: () => ipcRenderer.invoke("msg:publishSelf"),
+  msgLookup: (email) => ipcRenderer.invoke("msg:lookup", email),
+  msgConversations: () => ipcRenderer.invoke("msg:conversations"),
+  msgEnsure: (other) => ipcRenderer.invoke("msg:ensure", other),
+  msgThread: (convId) => ipcRenderer.invoke("msg:thread", convId),
+  msgSend: (convId, text) => ipcRenderer.invoke("msg:send", convId, text),
 });

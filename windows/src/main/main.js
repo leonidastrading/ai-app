@@ -313,6 +313,12 @@ ipcMain.handle("sync:pull", () => auth.pull());
 ipcMain.handle("sync:push", (_e, blob) => auth.push(blob));
 ipcMain.handle("sync:pullRecents", () => auth.pullRecents());
 ipcMain.handle("sync:pushRecents", (_e, arr) => auth.pushRecents(arr));
+ipcMain.handle("msg:publishSelf", () => auth.msgPublishSelf());
+ipcMain.handle("msg:lookup", (_e, email) => auth.msgLookup(email));
+ipcMain.handle("msg:conversations", () => auth.msgConversations());
+ipcMain.handle("msg:ensure", (_e, other) => auth.msgEnsure(other));
+ipcMain.handle("msg:thread", (_e, convId) => auth.msgThread(convId));
+ipcMain.handle("msg:send", (_e, convId, text) => auth.msgSend(convId, text));
 
 // Put an image on the system clipboard so it can be pasted into an AI's
 // composer (the most reliable way to forward an attached image — ChatGPT,

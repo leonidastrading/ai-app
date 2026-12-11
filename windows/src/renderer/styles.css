@@ -309,3 +309,38 @@ dialog menu #add-ok { background: var(--indigo); color: #fff; }
 .ctx-item:hover { background: var(--bg-elev2); }
 .ctx-item.danger { color: var(--danger); }
 .ctx-item.danger:hover { background: rgba(226, 84, 92, .16); }
+
+/* ---- Messages (iMessage-style chat between UAI users) ---- */
+#btn-messages .msg-unread { display: inline-block; min-width: 17px; padding: 0 5px; margin-left: 2px;
+  border-radius: 9px; background: var(--pink); color: #fff; font-size: 11px; font-weight: 700; }
+#messages-dialog { width: min(820px, 94vw); height: min(600px, 86vh); padding: 0; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--bg); color: var(--text); overflow: hidden; }
+#messages-dialog::backdrop { background: rgba(0,0,0,.5); }
+#messages-dialog .msg-wrap { display: grid; grid-template-columns: 270px 1fr; height: 100%; }
+.msg-side { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.msg-side-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 14px 8px; }
+.msg-add { display: flex; gap: 6px; padding: 0 12px 10px; }
+.msg-add input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px; background: var(--bg-elev); border: 1px solid var(--border); color: var(--text); }
+.msg-add .primary, .msg-compose .primary { padding: 8px 14px; border-radius: 8px; font-weight: 600; color: #fff; background: linear-gradient(120deg, var(--pink), var(--violet)); }
+.msg-add-err { color: #ff9bad; font-size: 12px; padding: 0 14px; min-height: 16px; margin: 0 0 6px; }
+.msg-list { flex: 1; overflow-y: auto; min-height: 0; }
+.msg-conv { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 10px 14px; border-top: 1px solid var(--border); }
+.msg-conv:hover { background: var(--bg-elev); }
+.msg-conv.active { background: var(--bg-elev2); }
+.msg-conv img, .msg-avatar { width: 34px; height: 34px; border-radius: 50%; flex: 0 0 34px; object-fit: cover; }
+.msg-avatar { display: grid; place-items: center; background: var(--violet); color: #fff; font-weight: 700; }
+.msg-conv-text { display: flex; flex-direction: column; min-width: 0; }
+.msg-conv-name { font-weight: 600; }
+.msg-conv.unread .msg-conv-name::after { content: "●"; color: var(--pink); font-size: 11px; margin-left: 6px; }
+.msg-conv-prev { color: var(--dim); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msg-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.msg-thread-head { display: flex; align-items: center; gap: 10px; padding: 14px; border-bottom: 1px solid var(--border); min-height: 24px; }
+.msg-thread-head img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; }
+.msg-thread { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.msg-empty { color: var(--dim); margin: auto; text-align: center; }
+.msg-bubble { max-width: 72%; padding: 8px 12px; border-radius: 16px; display: flex; flex-direction: column; gap: 2px; word-break: break-word; }
+.msg-bubble.mine { align-self: flex-end; background: linear-gradient(120deg, var(--indigo), var(--violet)); color: #fff; border-bottom-right-radius: 5px; }
+.msg-bubble.theirs { align-self: flex-start; background: var(--bg-elev2); border-bottom-left-radius: 5px; }
+.msg-time { font-size: 10px; opacity: .6; align-self: flex-end; }
+.msg-compose { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); }
+.msg-compose textarea { flex: 1; resize: none; padding: 10px 12px; border-radius: 10px; background: var(--bg-elev); border: 1px solid var(--border); color: var(--text); font: inherit; max-height: 120px; }

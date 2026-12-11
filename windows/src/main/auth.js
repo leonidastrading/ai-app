@@ -216,4 +216,96 @@ async function pushRecents(arr) {
   } catch (e) { return false; }
 }
 
-module.exports = { signIn, signOut, restore, current: publicSession, pull, push, pullRecents, pushRecents };
+// ---- Messages (iMessage-style chat between UAI users) ----
+// Same Firestore model as the web/Mac apps: directory/{email} maps a Gmail
+// address to a uid; conversations/{convId}/messages holds the thread; convId is
+// the two uids sorted and joined with "__". Real-time is approximated by the
+// renderer polling msgConversations()/msgThread().
+const fsBase = () => "https://firestore.googleapis.com/v1/projects/" + CFG.projectId + "/databases/(default)/documents";
+const tsMs = (iso) => { if (!iso) return 0; const t = Date.parse(iso); return isNaN(t) ? 0 : t; };
+const convIdOf = (a, b) => [a, b].sort().join("__");
+
+async function msgPublishSelf() {
+  const token = await validToken();
+  if (!token || !session || !session.email) return false;
+  const url = fsBase() + "/directory/" + encodeURIComponent(session.email.toLowerCase());
+  const body = { fields: {
+    uid: { stringValue: session.uid }, email: { stringValue: session.email },
+    name: { stringValue: session.name || "" }, photo: { stringValue: session.photo || "" },
+    at: { timestampValue: new Date().toISOString() } } };
+  try { await request(url, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body }); return true; } catch (e) { return false; }
+}
+
+async function msgLookup(email) {
+  const token = await validToken(); if (!token) return null;
+  const url = fsBase() + "/directory/" + encodeURIComponent(String(email || "").trim().toLowerCase());
+  try {
+    const r = await request(url, { headers: { Authorization: "Bearer " + token } });
+    const f = (r.json && r.json.fields) || {};
+    if (!f.uid) return null;
+    return { uid: f.uid.stringValue, email: (f.email || {}).stringValue || "", name: (f.name || {}).stringValue || "", photo: (f.photo || {}).stringValue || "" };
+  } catch (e) { return null; } // 404 = not a UAI user yet
+}
+
+async function msgConversations() {
+  const token = await validToken(); if (!token || !session) return [];
+  const body = { structuredQuery: { from: [{ collectionId: "conversations" }],
+    where: { fieldFilter: { field: { fieldPath: "participants" }, op: "ARRAY_CONTAINS", value: { stringValue: session.uid } } } } };
+  try {
+    const r = await request(fsBase() + ":runQuery", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body });
+    const rows = Array.isArray(r.json) ? r.json : [];
+    const out = [];
+    for (const row of rows) {
+      const doc = row.document; if (!doc || !doc.fields) continue;
+      const f = doc.fields;
+      const parts = (((f.participants || {}).arrayValue || {}).values || []).map((v) => v.stringValue);
+      const members = ((f.members || {}).mapValue || {}).fields || {};
+      const otherUid = parts.find((u) => u !== session.uid) || "";
+      const om = ((members[otherUid] || {}).mapValue || {}).fields || {};
+      const last = ((f.last || {}).mapValue || {}).fields || {};
+      out.push({ id: doc.name.split("/").pop(), participants: parts,
+        other: { uid: otherUid, email: (om.email || {}).stringValue || "", name: (om.name || {}).stringValue || "", photo: (om.photo || {}).stringValue || "" },
+        lastText: (last.text || {}).stringValue || "", lastFrom: (last.from || {}).stringValue || "", lastAt: tsMs((last.at || {}).timestampValue) });
+    }
+    return out;
+  } catch (e) { return []; }
+}
+
+async function msgEnsure(other) {
+  const token = await validToken(); if (!token || !session) return;
+  const cid = convIdOf(session.uid, other.uid);
+  const url = fsBase() + "/conversations/" + cid + "?updateMask.fieldPaths=participants&updateMask.fieldPaths=members&updateMask.fieldPaths=at";
+  const mf = {};
+  mf[session.uid] = { mapValue: { fields: { email: { stringValue: session.email || "" }, name: { stringValue: session.name || "" }, photo: { stringValue: session.photo || "" } } } };
+  mf[other.uid] = { mapValue: { fields: { email: { stringValue: other.email || "" }, name: { stringValue: other.name || "" }, photo: { stringValue: other.photo || "" } } } };
+  const body = { fields: {
+    participants: { arrayValue: { values: [session.uid, other.uid].sort().map((u) => ({ stringValue: u })) } },
+    members: { mapValue: { fields: mf } }, at: { timestampValue: new Date().toISOString() } } };
+  try { await request(url, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token }, body }); } catch (e) {}
+}
+
+async function msgThread(convId) {
+  const token = await validToken(); if (!token) return [];
+  const url = fsBase() + "/conversations/" + convId + "/messages?orderBy=at&pageSize=300";
+  try {
+    const r = await request(url, { headers: { Authorization: "Bearer " + token } });
+    const docs = (r.json && r.json.documents) || [];
+    return docs.map((d) => { const f = d.fields || {}; return { id: d.name.split("/").pop(), from: (f.from || {}).stringValue || "", text: (f.text || {}).stringValue || "", at: tsMs((f.at || {}).timestampValue) }; });
+  } catch (e) { return []; }
+}
+
+async function msgSend(convId, text) {
+  const token = await validToken(); if (!token || !session) return false;
+  const now = new Date().toISOString();
+  try {
+    await request(fsBase() + "/conversations/" + convId + "/messages", { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: { fields: { from: { stringValue: session.uid }, text: { stringValue: String(text) }, at: { timestampValue: now } } } });
+    const url = fsBase() + "/conversations/" + convId + "?updateMask.fieldPaths=last&updateMask.fieldPaths=at";
+    await request(url, { method: "PATCH", headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: { fields: { last: { mapValue: { fields: { text: { stringValue: String(text) }, from: { stringValue: session.uid }, at: { timestampValue: now } } } }, at: { timestampValue: now } } } });
+    return true;
+  } catch (e) { return false; }
+}
+
+module.exports = { signIn, signOut, restore, current: publicSession, pull, push, pullRecents, pushRecents,
+  msgPublishSelf, msgLookup, msgConversations, msgEnsure, msgThread, msgSend };
