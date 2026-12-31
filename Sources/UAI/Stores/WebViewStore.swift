@@ -1274,8 +1274,12 @@ extension WebViewStore: WKNavigationDelegate, WKDownloadDelegate {
     }
 
     private func applyZoom(_ id: ProviderID) {
-        let level = zoomLevels[id] ?? 1.0
-        webViews[id]?.evaluateJavaScript("document.documentElement.style.zoom='\(level)';")
+        guard let wv = webViews[id] else { return }
+        // Native page zoom. The old CSS `zoom` on <html> scaled the page without
+        // scaling the coordinates rich-text editors use to map a click to a text
+        // position, so clicking inside an AI's prompt box couldn't place the cursor.
+        wv.pageZoom = CGFloat(zoomLevels[id] ?? 1.0)
+        wv.evaluateJavaScript("document.documentElement.style.zoom='';")
     }
 
     private func saveZoom() {
